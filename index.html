@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0a0906">
+<title>УБЕГИ ОТ ДАВИДА — Backrooms</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23100e08'/%3E%3Ccircle cx='11' cy='13' r='2.5' fill='%23ffe9a8'/%3E%3Ccircle cx='21' cy='13' r='2.5' fill='%23ffe9a8'/%3E%3Cpath d='M9 20q7 7 14 0' stroke='%23ffe9a8' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="view"></canvas>
+
+  <div class="fx fx-vignette"></div>
+  <div class="fx fx-scan"></div>
+  <div class="fx fx-grain" id="grain"></div>
+  <div class="fx fx-danger" id="dangerFX"></div>
+  <div class="fx fx-flash" id="flashFX"></div>
+
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="fuse-counter">
+        <span class="fuse-ico"></span>
+        <span class="fuse-label">ПРЕДОХРАНИТЕЛИ</span>
+        <b><span id="fuseCount">0</span><span class="sep">/</span><span id="fuseTotal">6</span></b>
+      </div>
+      <div class="cam-info"><i class="rec-dot"></i> REC <span id="timer">00:00</span></div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="stamina-block">
+        <div class="stamina"><i id="staminaBar"></i></div>
+        <span class="micro">ВЫНОСЛИВОСТЬ</span>
+      </div>
+      <div class="objective" id="objective">НАЙДИ ПРЕДОХРАНИТЕЛИ</div>
+    </div>
+
+    <div class="crosshair" id="crosshair"></div>
+    <div class="compass" id="compass">
+      <div class="arrow" id="compassArrow"></div>
+    </div>
+    <div class="compass fuse-compass hidden" id="fuseCompass">
+      <div class="arrow" id="fuseArrow"></div>
+    </div>
+    <div class="toast" id="toast"></div>
+    <div class="power-note hidden" id="powerNote">ПИТАНИЕ ВОССТАНОВЛЕНО — ИЩИ ВЫХОД</div>
+  </div>
+
+  <div id="touch" class="hidden">
+    <div class="stick" id="stick"><i id="stickKnob"></i></div>
+    <button class="sprint-btn" id="sprintBtn">БЕГ</button>
+  </div>
+
+  <div class="screen" id="menu">
+    <div class="menu-inner">
+      <div class="kicker">LEVEL 0 · THE BACKROOMS</div>
+      <h1>УБЕГИ ОТ <span class="glitch" data-text="ДАВИДА">ДАВИДА</span></h1>
+      <p class="lead">Ты провалился сквозь реальность в жёлтые коридоры. Собери предохранители, включи питание и найди выход.<br><b>Он уже ищет тебя.</b></p>
+
+      <div class="diff-row" id="difficulty">
+        <button data-diff="easy">ЛЕГКО</button>
+        <button data-diff="normal" class="active">НОРМА</button>
+        <button data-diff="nightmare">КОШМАР</button>
+      </div>
+
+      <button class="start" id="startBtn">НАЧАТЬ ПОБЕГ</button>
+
+      <div class="controls">
+        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>движение</span></div>
+        <div><kbd>SHIFT</kbd><span>бег</span></div>
+        <div><kbd>МЫШЬ</kbd><span>осмотреться</span></div>
+        <div><kbd>ESC</kbd><span>пауза</span></div>
+        <div><kbd>M</kbd><span>звук</span></div>
+      </div>
+
+      <div class="best" id="bestTime"></div>
+      <div class="warn">НАДЕНЬ НАУШНИКИ. ОН СЛЫШИТ ТЕБЯ.</div>
+      <div class="touch-hint">На телефоне: левый стик — идти, свайп по экрану — смотреть, кнопка — бежать.</div>
+    </div>
+  </div>
+
+  <div class="screen hidden" id="pause">
+    <div class="menu-inner small">
+      <div class="kicker">СИГНАЛ ПРЕРВАН</div>
+      <h2>ПАУЗА</h2>
+      <button class="start" id="resumeBtn">ПРОДОЛЖИТЬ</button>
+      <button class="ghost" id="quitBtn">В МЕНЮ</button>
+      <p class="hint-small">Кликни по экрану, чтобы вернуть управление</p>
+    </div>
+  </div>
+
+  <div class="screen hidden" id="dead">
+    <div class="death-face" id="deathFace"></div>
+    <div class="menu-inner small">
+      <div class="kicker red">СИГНАЛ ПОТЕРЯН</div>
+      <h2>ДАВИД НАШЁЛ ТЕБЯ</h2>
+      <p class="lead" id="deathStats">Пройдено: 0 м · Предохранителей: 0/6</p>
+      <button class="start" id="retryBtn">ПОПРОБОВАТЬ СНОВА</button>
+      <button class="ghost" id="menuBtn">В МЕНЮ</button>
+      <p class="hint-small">Или нажми R</p>
+    </div>
+  </div>
+
+  <div class="screen hidden" id="win">
+    <div class="menu-inner small">
+      <div class="kicker">СИГНАЛ ВОССТАНОВЛЕН</div>
+      <h2 class="win">ТЫ ВЫБРАЛСЯ</h2>
+      <p class="lead" id="winStats">Время: 00:00</p>
+      <div class="best" id="winBest"></div>
+      <button class="start" id="againBtn">ЕЩЁ РАЗ</button>
+      <button class="ghost" id="menuBtn2">В МЕНЮ</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/character.js"></script>
+<script src="js/textures.js"></script>
+<script src="js/maze.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/render.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
