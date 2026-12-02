@@ -237,10 +237,14 @@ window.Renderer = (function () {
         (0.55 + 0.45 * spot[x]);
 
       const texStep = 64 / lineH;
-      let texPos = (drawStart - yTop) * texStep;
 
       const y0 = drawStart > 0 ? drawStart : 0;
       const y1 = drawEnd < H - 1 ? drawEnd : H - 1;
+
+      // The texture row has to be measured from the first row actually drawn.
+      // A near wall is taller than the screen, so y0 sits below the wall's real
+      // top; starting from yTop would slide the texture down as you approach.
+      let texPos = (y0 - yTop) * texStep;
       let idx = y0 * W + x;
 
       for (let y = y0; y <= y1; y++) {
