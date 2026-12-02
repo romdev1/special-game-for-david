@@ -28,6 +28,10 @@
   const RUN_SPEED = 3.45;
   const PLAYER_RADIUS = 0.26;
 
+  // Родион гонится первым, пока не собрано столько предохранителей,
+  // потом его сменяет Давид
+  const SWITCH_FUSES = 3;
+
   /* ---------------- dom ---------------- */
 
   const canvas = $('view');
@@ -51,6 +55,7 @@
     grain: $('grain'),
     powerNote: $('powerNote'),
     deathFace: $('deathFace'),
+    deathTitle: $('deathTitle'),
     deathStats: $('deathStats'),
     winStats: $('winStats'),
     winBest: $('winBest'),
@@ -69,6 +74,7 @@
     level: null,
     player: null,
     david: null,
+    chaser: 'rodyon',
     fuses: [],
     collected: 0,
     exit: null,
@@ -296,6 +302,8 @@
     game.fuses = setup.fuses;
     game.exit = setup.exit;
     game.collected = 0;
+    game.chaser = 'rodyon';
+    game.chaserSwapped = false;
     game.power = false;
     game.grace = DIFF[game.difficulty].grace;
     game.time = 0;
@@ -583,16 +591,18 @@
     if (d.alertT > 0) d.alertT -= dt;
 
     let speed;
+    // Родион мельче и осторожнее, Давид после него уже не сдерживается
+    const phase = game.chaser === 'rodyon' ? 0.93 : 1;
     if (game.grace > 0) {
-      speed = 0.95;
+      speed = 0.95 * phase;
       d.los = false;
     } else if (d.los) {
-      speed = cfg.chase;
+      speed = cfg.chase * phase;
       if (dist < 3.5) speed += 0.22;
     } else if (d.alertT > 0) {
-      speed = game.power ? cfg.speed * 1.12 : cfg.speed;
+      speed = (game.power ? cfg.speed * 1.12 : cfg.speed) * phase;
     } else {
-      speed = cfg.patrol;
+      speed = cfg.patrol * phase;
     }
     d.hunting = d.los;
     d.speed = speed;
@@ -623,7 +633,7 @@
     // warning when he is close and sees you
     if (d.los && dist < 9 && game.huntWarnT <= 0) {
       game.huntWarnT = 16;
-      toast('ОН ВИДИТ ТЕБЯ', 1700);
+      toast((game.chaser === 'rodyon' ? 'РОДИОН' : 'ДАВИД') + ' ВИДИТ ТЕБЯ', 1700);
       Sound.sting();
       scarePulse(0.6);
     }
@@ -634,6 +644,58 @@
   }
 
   /* ---------------- items & exit ---------------- */
+
+  // всё для текущего преследователя: кадры, портрет, размеры
+  function chaserSet() {
+    return Tex.chaser(game.chaser);
+  }
+
+  // Родион доводит до третьего предохранителя и пропадает — дальше идёт Давид
+  function switchToDavid() {
+    if (game.chaserSwapped) return;
+    game.chaserSwapped = true;
+    game.chaser = 'david';
+
+    // Давид входит в лабиринт заново: подальше от игрока, чтобы появление
+    // читалось как смена охотника, а не как телепорт
+    const d = game.david;
+    const lvl = game.level;
+    const px = Math.floor(game.player.x), py = Math.floor(game.player.y);
+    const field = Maze.bfs(lvl, px, py);
+    const pool = [];
+    let best = -1;
+    for (let i = 0; i < field.length; i++) {
+      if (lvl.map[i] !== 0) continue;
+      const fd = field[i];
+      if (fd < 0) continue;
+      if (fd > best) best = fd;
+      if (fd >= 10) pool.push(i);
+    }
+    // если лабиринт слишком тесный, берём самую дальнюю клетку
+    if (!pool.length && best >= 0) {
+      for (let i = 0; i < field.length; i++) {
+        if (field[i] === best) { pool.push(i); }
+      }
+    }
+    if (pool.length) {
+      const idx = pool[(Math.random() * pool.length) | 0];
+      d.x = (idx % lvl.w) + 0.5;
+      d.y = ((idx / lvl.w) | 0) + 0.5;
+    }
+    d.targetX = d.x; d.targetY = d.y;
+    d.los = false; d.alertT = 0; d.pathTimer = 0; d.patrol = null;
+    d.lastX = Math.floor(d.x); d.lastY = Math.floor(d.y);
+    d.field = null;
+    game.grace = Math.max(game.grace, 1.2);
+
+    Sound.screech();
+    flashScreen('rgba(190,20,10,0.5)');
+    scarePulse(0.8);
+    toast('РОДИОН ИСЧЕЗ СОВСЕМ', 2000);
+    setTimeout(function () {
+      if (game.state === 'play') toast('ТЕПЕРЬ ЗА ТОБОЙ ДАВИД', 2600);
+    }, 2100);
+  }
 
   function updateItems(dt) {
     const p = game.player;
@@ -654,6 +716,7 @@
         } else {
           toast('ПРЕДОХРАНИТЕЛЬ ' + game.collected + ' / ' + game.fuses.length, 1500);
         }
+        if (game.collected >= SWITCH_FUSES) switchToDavid();
       }
     }
     if (picked && game.collected === 1) {
@@ -732,6 +795,9 @@
     game.state = 'dead';
     hideHud();
     if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
+    const ch = chaserSet();
+    if (ch.portraitURL) el.deathFace.style.backgroundImage = 'url(' + ch.portraitURL + ')';
+    el.deathTitle.textContent = (game.chaser === 'rodyon' ? 'РОДИОН' : 'ДАВИД') + ' НАШЁЛ ТЕБЯ';
     el.deathStats.textContent = 'Пройдено ' + Math.round(game.distance) + ' м · Предохранителей ' +
       game.collected + '/' + game.fuses.length;
     el.dead.classList.remove('hidden');
@@ -847,14 +913,15 @@
     }
 
     // ambient scripted lines + dynamic danger cues
+    const hunter = game.chaser === 'rodyon' ? 'РОДИОН' : 'ДАВИД';
     if (game.grace > 0 && game.grace < 4 && game.lastPhrase === 0) {
       game.lastPhrase = -1;
-      toast('ОН УЖЕ ИЩЕТ ТЕБЯ', 2000);
+      toast(hunter + ' УЖЕ ИЩЕТ ТЕБЯ', 2000);
       Sound.sting();
     }
     if (game.time > 9 && game.lastPhrase === 0) {
       game.lastPhrase = 1;
-      toast('ОН УЖЕ ИДЁТ', 1900);
+      toast(hunter + ' УЖЕ ИДЁТ', 1900);
     }
     if (game.time > 45 && game.lastPhrase === 1) {
       game.lastPhrase = 2;
@@ -1026,6 +1093,7 @@
     const p = game.player;
     if (!p) return;
 
+    const ch = chaserSet();
     const bob = Math.sin(game.time * 2.4) * 0.02;
 
     for (let i = 0; i < game.fuses.length; i++) {
@@ -1049,22 +1117,22 @@
     if (game.state === 'dying') {
       const p = game.player;
       const reach = game.dyingReach || { x: 0.6, y: 0 };
-      const dh = Tex.dyingHeight || 1.35;
+      const dh = ch.dyingHeight || 1.35;
       sprites.push({
         x: p.x + reach.x,
         y: p.y + reach.y,
-        tex: Tex.davidScream,
-        w: dh * (Tex.davidAspect || (96 / 168)), h: dh,
-        base: Tex.dyingBase || 0
+        tex: ch.rage,
+        w: dh * (ch.aspect || (96 / 168)), h: dh,
+        base: ch.dyingBase || 0
       });
     } else if (game.david) {
-      const frame = Tex.david[(Math.floor(game.david.anim) % 4 + 4) % 4];
-      const dh = Tex.davidHeight || 0.86;
+      const frame = ch.frames[(Math.floor(game.david.anim) % 4 + 4) % 4];
+      const dh = ch.height || 0.86;
       sprites.push({
         x: game.david.x, y: game.david.y,
         tex: frame,
-        w: dh * (Tex.davidAspect || (96 / 168)), h: dh,
-        base: Tex.davidBase || 0
+        w: dh * (ch.aspect || (96 / 168)), h: dh,
+        base: ch.base || 0
       });
     }
     return sprites;
@@ -1240,6 +1308,27 @@
       el.deathFace.style.backgroundImage = 'url(' + ch.portraitURL + ')';
     });
 
+    // Родион — тот, кто гонится первым. Его фото обрезано по грудь, поэтому
+    // под ним дорисовывается тёмное пальто, а низ фигуры уходит в ковёр
+    Tex.loadCharacter(window.RodyonTexture, {
+      body: true,
+      fade: 0,
+      dim: 0.78,
+      warm: 3,
+      portraitHead: true,
+      portraitHeadH: 0.46
+    }).then(function (ch) {
+      if (!ch) return;
+      Tex.rodyon = ch.frames;
+      Tex.rodyonScream = ch.rage;
+      Tex.rodyonAspect = ch.aspect;
+      Tex.rodyonHeight = 0.80;
+      Tex.rodyonBase = -0.03;
+      Tex.rodyonDyingHeight = 1.32;
+      Tex.rodyonDyingBase = -0.16;
+      Tex.rodyonPortraitURL = ch.portraitURL;
+    });
+
     setupTouch();
     refreshBest();
 
@@ -1298,6 +1387,7 @@
     start: startRun,
     difficulty: DIFF,
     step: function (dt) { update(dt); },
+    switchChaser: switchToDavid,
     renderer: renderer
   };
 

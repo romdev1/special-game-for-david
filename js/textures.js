@@ -686,7 +686,7 @@ window.Tex = (function () {
       for (let x = 0; x < W; x++) {
         const o = (y * W + x) * 4;
         if (d[o + 3] === 0) continue;
-        const n = (((x * 37 + y * 91) % 13) / 13 - 0.5) * 0.16;
+        const n = (((x * 37 + y * 91) % 13) / 13 - 0.5) * 0.07;
         const kk = Math.max(0, Math.min(1, k + n));
         d[o] = Math.round(d[o] * kk);
         d[o + 1] = Math.round(d[o + 1] * kk);
@@ -710,10 +710,206 @@ window.Tex = (function () {
     return c;
   }
 
+  // Some photos stop at the chest, so the figure would hang in the air. Continue
+  // the bust into a body: a dark coat whose collar swallows the photo's cut edge
+  // and whose hem melts into the carpet.
+  function composeFigure(photo, coat) {
+    const pw = photo.width, ph = photo.height;
+
+    // where the photo's silhouette ends, and how wide it is there
+    const pd = photo.getContext('2d', { willReadFrequently: true })
+      .getImageData(0, 0, pw, ph).data;
+    let cutY = ph - 1, cutL = pw / 2, cutR = pw / 2;
+    for (let y = ph - 1; y >= 0; y--) {
+      let l = -1, r = -1;
+      for (let x = 0; x < pw; x++) {
+        if (pd[(y * pw + x) * 4 + 3] > 24) { if (l < 0) l = x; r = x; }
+      }
+      if (l >= 0) { cutY = y; cutL = l; cutR = r; break; }
+    }
+    const neckW = Math.max(1, cutR - cutL + 1);
+
+    // the head's own width, so the shoulders scale to the person and not to the
+    // narrow slice the photo happens to be cropped at
+    let headW = neckW;
+    for (let y = 0; y < Math.round(ph * 0.45); y++) {
+      let l = -1, r = -1;
+      for (let x = 0; x < pw; x++) {
+        if (pd[(y * pw + x) * 4 + 3] > 24) { if (l < 0) l = x; r = x; }
+      }
+      if (l >= 0 && r - l + 1 > headW) headW = r - l + 1;
+    }
+    // the body axis: the middle of the cut edge. Anchoring photo and coat to it
+    // keeps the head on the collar — the head's own box leans, because of hair.
+    const axisX = (cutL + cutR) / 2;
+
+    // the shot is head and chest: about the top third of a standing child
+    const figH = Math.round(ph * 3.05);
+
+    const collarY = cutY - ph * 0.14;         // the coat swallows the cut edge
+    const shoulderY = cutY + ph * 0.26;
+    const waistY = figH * 0.55;
+    const hemY = figH;
+    // shoulders about two heads wide, so the silhouette is a person
+    const shoulderHalf = Math.max(neckW * 1.30, headW * 1.02);
+
+    // the canvas has to hold the coat and the photo once the photo is shifted
+    const off = axisX - pw / 2;
+    const figW = Math.round(Math.max(pw * 1.6, shoulderHalf * 2.4,
+                                      pw + Math.abs(off) * 2 + 8));
+    const c = canvas(figW, figH);
+    const g = c.getContext('2d');
+    const cx = figW / 2;
+
+    // the collar starts exactly as wide as the photo's cut edge, so the two
+    // silhouettes join without a step; then the coat widens to the shoulders,
+    // takes a shallow waist, and narrows toward the hem
+    const halfAt = function (y) {
+      if (y <= shoulderY) {
+        const t = Math.min(1, Math.max(0, (y - collarY) / Math.max(1, shoulderY - collarY)));
+        return neckW * 0.50 + (shoulderHalf - neckW * 0.50) * Math.pow(t, 0.55);
+      }
+      if (y <= waistY) {
+        const t = (y - shoulderY) / Math.max(1, waistY - shoulderY);
+        return shoulderHalf - shoulderHalf * 0.12 * t;
+      }
+      const t = (y - waistY) / Math.max(1, hemY - waistY);
+      return shoulderHalf * 0.88 - shoulderHalf * 0.05 * t;
+    };
+
+    const bodyPath = function () {
+      g.beginPath();
+      g.moveTo(cx + halfAt(collarY), collarY);
+      for (let y = collarY; y <= hemY; y += 4) g.lineTo(cx + halfAt(y), y);
+      for (let y = hemY; y >= collarY; y -= 4) g.lineTo(cx - halfAt(y), y);
+      g.closePath();
+    };
+
+    const grad = g.createLinearGradient(cx - shoulderHalf, 0, cx + shoulderHalf, 0);
+    grad.addColorStop(0, coat[3]);
+    grad.addColorStop(0.22, coat[1]);
+    grad.addColorStop(0.5, coat[0]);
+    grad.addColorStop(0.78, coat[1]);
+    grad.addColorStop(1, coat[3]);
+    g.fillStyle = grad;
+    bodyPath();
+    g.fill();
+
+    g.save();
+    bodyPath();
+    g.clip();
+
+    // soft folds
+    for (let i = 0; i < 4; i++) {
+      const fx = cx + shoulderHalf * [-0.58, -0.20, 0.22, 0.60][i];
+      const fw = shoulderHalf * 0.18;
+      const fg = g.createLinearGradient(fx - fw, 0, fx + fw, 0);
+      const deep = i === 1 || i === 2 ? 0.26 : 0.14;
+      fg.addColorStop(0, 'rgba(0,0,0,0)');
+      fg.addColorStop(0.5, 'rgba(0,0,0,' + deep + ')');
+      fg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = fg;
+      g.fillRect(fx - fw, collarY, fw * 2, figH - collarY);
+    }
+
+    // a weak rim of corridor light down one side
+    g.globalCompositeOperation = 'lighter';
+    const rim = g.createLinearGradient(cx - shoulderHalf, 0, cx - shoulderHalf * 0.2, 0);
+    rim.addColorStop(0, 'rgba(190,180,142,0.20)');
+    rim.addColorStop(0.4, 'rgba(190,180,142,0.06)');
+    rim.addColorStop(1, 'rgba(190,180,142,0)');
+    g.fillStyle = rim;
+    g.fillRect(cx - shoulderHalf * 1.02, collarY, shoulderHalf, figH - collarY);
+    g.restore();
+
+    // the hem sinks into the carpet: darken and dissolve it over the bottom
+    // third, so the coat has no visible bottom edge at all
+    g.save();
+    bodyPath();
+    g.clip();
+    const sink = g.createLinearGradient(0, figH * 0.64, 0, figH);
+    sink.addColorStop(0, 'rgba(0,0,0,0)');
+    sink.addColorStop(0.55, 'rgba(0,0,0,0.38)');
+    sink.addColorStop(1, 'rgba(0,0,0,0.90)');
+    g.fillStyle = sink;
+    g.fillRect(0, figH * 0.64, figW, figH * 0.36);
+    g.restore();
+
+    g.globalCompositeOperation = 'destination-out';
+    const lift = g.createLinearGradient(0, figH * 0.68, 0, figH);
+    lift.addColorStop(0, 'rgba(0,0,0,0)');
+    lift.addColorStop(0.45, 'rgba(0,0,0,0.30)');
+    lift.addColorStop(0.80, 'rgba(0,0,0,0.78)');
+    lift.addColorStop(1, 'rgba(0,0,0,1)');
+    g.fillStyle = lift;
+    g.fillRect(0, figH * 0.68, figW, figH * 0.32 + 2);
+    g.globalCompositeOperation = 'source-over';
+
+    // the photo on top, shifted so the head sits over the coat's centre
+    const dx = Math.round(cx - axisX);
+    g.drawImage(photo, dx, 0);
+
+    // its last rows are a shirt: darken them into the coat so the join reads as
+    // a shadow instead of a band of t-shirt
+    g.globalCompositeOperation = 'source-atop';
+    const seam = g.createLinearGradient(0, cutY - ph * 0.30, 0, cutY + 2);
+    seam.addColorStop(0, 'rgba(0,0,0,0)');
+    seam.addColorStop(0.55, 'rgba(0,0,0,0.30)');
+    seam.addColorStop(0.85, 'rgba(0,0,0,0.62)');
+    seam.addColorStop(1, 'rgba(0,0,0,0.86)');
+    g.fillStyle = seam;
+    g.fillRect(dx - 1, cutY - ph * 0.30, pw + 2, ph * 0.30 + 3);
+    g.globalCompositeOperation = 'source-over';
+
+    return c;
+  }
+
+  // pull the photo down to the corridor's exposure: a bright daylight face
+  // would glow like a lamp in here
+  function dim(c, k, warm) {
+    const g = c.getContext('2d', { willReadFrequently: true });
+    const img = g.getImageData(0, 0, c.width, c.height);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      d[i] = Math.min(255, Math.round(d[i] * k + (warm || 0)));
+      d[i + 1] = Math.min(255, Math.round(d[i + 1] * k));
+      d[i + 2] = Math.min(255, Math.round(d[i + 2] * k * 0.94));
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+
+  // cut away the transparent padding the cutout tool leaves behind, so the
+  // figure's own proportions drive its size and the drawn body lines up
+  function trim(c) {
+    const g = c.getContext('2d', { willReadFrequently: true });
+    const img = g.getImageData(0, 0, c.width, c.height);
+    const d = img.data;
+    let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        if (d[(y * c.width + x) * 4 + 3] > 8) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+    }
+    if (x1 < x0 || y1 < y0) return c;
+    const out = canvas(x1 - x0 + 1, y1 - y0 + 1);
+    out.getContext('2d').drawImage(c, -x0, -y0);
+    return out;
+  }
+
   // Resolves with { frames, rage, portraitURL, aspect } or null if unavailable.
-  function loadCharacter() {
+  // srcUrl defaults to the first photo; opts lets a second character reuse the
+  // same pipeline with its own silhouette.
+  function loadCharacter(srcUrl, opts) {
+    opts = opts || {};
     return new Promise(function (resolve) {
-      const url = window.CharTexture;
+      const url = srcUrl || window.CharTexture;
       if (!url) { resolve(null); return; }
 
       const img = new Image();
@@ -721,43 +917,81 @@ window.Tex = (function () {
         try {
           const W = img.naturalWidth, H = img.naturalHeight;
 
-          const base = canvas(W, H);
-          base.getContext('2d').drawImage(img, 0, 0);
-          liftShadows(base);
-          cleanAlpha(base, 34);
-          fadeBottom(base, 0.26);
+          const base = trim((function () {
+            const b = canvas(W, H);
+            b.getContext('2d').drawImage(img, 0, 0);
+            liftShadows(b);
+            cleanAlpha(b, 34);
+            fadeBottom(b, opts.fade != null ? opts.fade : 0.26);
+            if (opts.dim) dim(b, opts.dim, opts.warm);
+            return b;
+          })());
+
+
+          // a head-only cutout needs a body underneath so it can stand
+          const subject = opts.body
+            ? composeFigure(base, opts.coat || ['#22222a', '#101015', '#08080b', '#020204'])
+            : base;
 
           // four frames of the sway
           const offsets = [[-1.7, -2], [0.6, 1], [1.7, -1], [-0.6, 2]];
           const frames = offsets.map(function (o) {
-            return toTexture(swayFrame(base, o[0], o[1]));
+            return toTexture(swayFrame(subject, o[0], o[1]));
           });
 
           // the lunge: same pose, drowned in red
-          const rageC = swayFrame(base, 0, 0);
+          const rageC = swayFrame(subject, 0, 0);
           tint(rageC, [190, 24, 14], 0.62, 0.16);
           const rage = toTexture(rageC);
 
-          // death screen portrait: the whole figure, tinted and dissolved at
-          // the borders so it looks like it is standing in the dark behind the text
+          // death screen portrait: the whole figure (or just the head, for the
+          // characters whose photo is only a bust), tinted and dissolved at the
+          // borders so it looks like it is standing in the dark behind the text
           const PW = 760, PH = 1000;
           const pc = canvas(PW, PH);
           const pg = pc.getContext('2d');
 
           const RCW = rageC.width, RCH = rageC.height;
-          const scale = Math.min(PW / RCW, (PH * 0.96) / RCH);
-          const dw = Math.round(RCW * scale), dh = Math.round(RCH * scale);
-          const dx = Math.round((PW - dw) / 2), dy = Math.round((PH - dh) / 2);
-          pg.drawImage(rageC, dx, dy, dw, dh);
+          if (opts.portraitHead) {
+            // a bust has no legs to fill the frame, so instead of stretching it
+            // the crop is drawn as a head-and-shoulders close-up sitting in the
+            // upper middle, the same way a full figure would stand there
+            const cropH = Math.round(RCH * (opts.portraitHeadH || 0.46));
+            const dh = Math.round(PH * 0.42);
+            const dw = Math.round(dh * RCW / cropH);
+            const dx = Math.round((PW - dw) / 2);
+            const dy = Math.round(PH * 0.07);
+            pg.drawImage(rageC, 0, 0, RCW, cropH, dx, dy, dw, dh);
 
-          // lift the shadows so she reads on a black screen
+            // the crop cuts through the coat, so fade the cut away instead of
+            // leaving a straight edge across the dark
+            pg.globalCompositeOperation = 'destination-out';
+            const band = pg.createLinearGradient(0, dy + dh * 0.74, 0, dy + dh);
+            band.addColorStop(0, 'rgba(0,0,0,0)');
+            band.addColorStop(0.6, 'rgba(0,0,0,0.5)');
+            band.addColorStop(1, 'rgba(0,0,0,1)');
+            pg.fillStyle = band;
+            pg.fillRect(dx, dy + dh * 0.74, dw, dh * 0.26);
+            pg.globalCompositeOperation = 'source-over';
+          } else {
+            const scale = Math.min(PW / RCW, (PH * 0.96) / RCH);
+            const dw = Math.round(RCW * scale), dh = Math.round(RCH * scale);
+            pg.drawImage(rageC, Math.round((PW - dw) / 2),
+                         Math.round((PH - dh) / 2), dw, dh);
+          }
+
+          // lift the shadows so he reads on a black screen; a bust photo is
+          // dimmer than the full-body one, and the CSS fades the whole layer
+          // to half opacity, so this needs a strong lift
+          const lift = opts.portraitHead ? 0.52 : 0.80;
+          const gain = opts.portraitHead ? 1.30 : 1.0;
           const pimg = pg.getImageData(0, 0, PW, PH);
           const pd = pimg.data;
           for (let i = 0; i < pd.length; i += 4) {
             if (pd[i + 3] === 0) continue;
             for (let k = 0; k < 3; k++) {
               const v = pd[i + k] / 255;
-              pd[i + k] = Math.min(255, Math.round(Math.pow(v, 0.80) * 235));
+              pd[i + k] = Math.min(255, Math.round(Math.pow(v, lift) * 235 * gain));
             }
           }
           pg.putImageData(pimg, 0, 0);
@@ -818,6 +1052,33 @@ window.Tex = (function () {
     davidHeight: 0.86,
     davidBase: 0,
     loadCharacter: loadCharacter,
+
+    // второй преследователь: пока не загрузился, отдаём заглушки Давида,
+    // чтобы игра работала и без фото
+    rodyon: walkFrames.map(function (f) { return f.tex; }),
+    rodyonScream: screamFrame.tex,
+    rodyonAspect: DW / DH,
+    rodyonHeight: 0.72,
+    rodyonBase: -0.03,
+    rodyonDyingHeight: 1.5,
+    rodyonDyingBase: -0.2,
+    rodyonPortraitURL: null,
+
+    // всё, что нужно рендеру и экрану смерти, для текущего преследователя
+    chaser: function (name) {
+      const r = name === 'rodyon';
+      return {
+        frames: r ? Tex.rodyon : Tex.david,
+        rage: r ? Tex.rodyonScream : Tex.davidScream,
+        aspect: r ? Tex.rodyonAspect : Tex.davidAspect,
+        height: r ? Tex.rodyonHeight : Tex.davidHeight,
+        base: r ? Tex.rodyonBase : Tex.davidBase,
+        dyingHeight: r ? Tex.rodyonDyingHeight : Tex.dyingHeight,
+        dyingBase: r ? Tex.rodyonDyingBase : Tex.dyingBase,
+        portraitURL: r ? (Tex.rodyonPortraitURL || Tex.screamURL) : Tex.screamURL
+      };
+    },
+
     fuse: makeFuse(),
     exitOff: makeExit(false),
     exitOn: makeExit(true),
