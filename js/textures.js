@@ -6,6 +6,9 @@ window.Tex = (function () {
   'use strict';
 
   const T = 64;
+  // world textures are authored at T logical units and rasterised at 2x, so
+  // wallpaper, carpet and ceiling tiles stay crisp when you stand next to them
+  const TS = 2;
 
   /* ---------- helpers ---------- */
 
@@ -51,31 +54,45 @@ window.Tex = (function () {
   /* ---------- walls ---------- */
 
   function makeWall(seed, variant) {
-    const c = canvas(T, T);
+    const c = canvas(T * TS, T * TS);
     const g = c.getContext('2d');
+    g.scale(TS, TS);
     const r = rng(seed);
 
     const grad = g.createLinearGradient(0, 0, 0, T);
-    grad.addColorStop(0, '#e0cb82');
-    grad.addColorStop(0.5, '#d3bb6e');
-    grad.addColorStop(0.84, '#bda45c');
-    grad.addColorStop(1, '#a58c4b');
+    grad.addColorStop(0, '#d8c47a');
+    grad.addColorStop(0.5, '#cbb268');
+    grad.addColorStop(0.84, '#b59c54');
+    grad.addColorStop(1, '#9c8444');
     g.fillStyle = grad;
     g.fillRect(0, 0, T, T);
 
-    // wallpaper stripes
+    // wallpaper stripes: a woven 4+4 pattern with a darker groove, so the wall
+    // reads as papered board up close instead of flat beige
     for (let x = 0; x < T; x += 8) {
-      g.fillStyle = 'rgba(255,244,200,0.05)';
+      g.fillStyle = 'rgba(255,246,205,0.085)';
       g.fillRect(x, 0, 4, T);
-      g.fillStyle = 'rgba(66,50,18,0.045)';
+      g.fillStyle = 'rgba(62,46,16,0.075)';
       g.fillRect(x + 4, 0, 4, T);
+      g.fillStyle = 'rgba(48,34,10,0.14)';
+      g.fillRect(x + 3, 0, 1, T);
+      g.fillStyle = 'rgba(255,250,220,0.05)';
+      g.fillRect(x + 7, 0, 1, T);
     }
 
+    // horizontal joints between wall panels
+    g.fillStyle = 'rgba(58,42,14,0.16)';
+    g.fillRect(0, 20, T, 1);
+    g.fillRect(0, 44, T, 1);
+    g.fillStyle = 'rgba(255,250,215,0.06)';
+    g.fillRect(0, 21, T, 1);
+    g.fillRect(0, 45, T, 1);
+
     // panel seams
-    g.fillStyle = 'rgba(78,58,22,0.26)';
+    g.fillStyle = 'rgba(64,46,14,0.34)';
     g.fillRect(0, 0, 1, T);
     g.fillRect(31, 0, 1, T);
-    g.fillStyle = 'rgba(255,248,210,0.09)';
+    g.fillStyle = 'rgba(255,248,210,0.12)';
     g.fillRect(1, 0, 1, T);
     g.fillRect(32, 0, 1, T);
 
@@ -121,136 +138,142 @@ window.Tex = (function () {
       g.fillRect(0, 52, T, 4);
     }
 
-    // baseboard
-    g.fillStyle = '#2a2418';
+    // baseboard: dark wood, but not a black void — it still catches lamp light
+    g.fillStyle = '#4a4030';
     g.fillRect(0, 56, T, 8);
-    g.fillStyle = 'rgba(255,238,186,0.26)';
+    g.fillStyle = 'rgba(255,244,206,0.10)';
+    g.fillRect(0, 56, T, 2);
+    g.fillStyle = 'rgba(255,238,186,0.34)';
     g.fillRect(0, 55, T, 1);
-    g.fillStyle = 'rgba(0,0,0,0.4)';
+    g.fillStyle = 'rgba(20,15,6,0.55)';
     g.fillRect(0, 63, T, 1);
 
-    grain(g, T, T, 14, r);
+    grain(g, T * TS, T * TS, 12, r);
     return toTexture(c);
   }
 
   /* ---------- floor ---------- */
 
   function makeFloor(seed) {
-    const c = canvas(T, T);
+    const c = canvas(T * TS, T * TS);
     const g = c.getContext('2d');
+    g.scale(TS, TS);
     const r = rng(seed);
 
     g.fillStyle = '#86733f';
     g.fillRect(0, 0, T, T);
-    for (let i = 0; i < 3000; i++) {
-      const x = r() * T, y = r() * T;
-      g.fillStyle = r() > 0.5
-        ? 'rgba(176,152,90,' + (0.05 + r() * 0.16).toFixed(3) + ')'
-        : 'rgba(54,44,22,' + (0.05 + r() * 0.2).toFixed(3) + ')';
-      g.fillRect(x, y, 1, 1 + (r() > 0.82 ? 1 : 0));
+
+    // broad mottling: worn and dirty patches under the pile
+    for (let i = 0; i < 10; i++) {
+      const x = r() * T, y = r() * T, rad = 10 + r() * 24;
+      const gg = g.createRadialGradient(x, y, 0, x, y, rad);
+      const dark = r() > 0.45;
+      gg.addColorStop(0, dark
+        ? 'rgba(52,42,20,' + (0.10 + r() * 0.12).toFixed(3) + ')'
+        : 'rgba(186,164,104,' + (0.07 + r() * 0.10).toFixed(3) + ')');
+      gg.addColorStop(1, dark ? 'rgba(52,42,20,0)' : 'rgba(186,164,104,0)');
+      g.fillStyle = gg;
+      g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill();
     }
+
+    // carpet fibres: short vertical strands rather than single dots, which is
+    // what makes a low-poly floor read as fabric instead of noise
+    for (let i = 0; i < 2200; i++) {
+      const x = r() * T, y = r() * T;
+      const len = 1 + (r() > 0.72 ? 1 : 0);
+      g.fillStyle = r() > 0.5
+        ? 'rgba(178,154,94,' + (0.06 + r() * 0.18).toFixed(3) + ')'
+        : 'rgba(48,38,18,' + (0.06 + r() * 0.22).toFixed(3) + ')';
+      g.fillRect(x | 0, y | 0, 1, len);
+    }
+
+    // tile seams
+    g.fillStyle = 'rgba(44,34,14,0.20)';
+    g.fillRect(0, 0, T, 1);
+    g.fillRect(0, 0, 1, T);
+    g.fillStyle = 'rgba(196,174,112,0.10)';
+    g.fillRect(0, 1, T, 1);
+    g.fillRect(1, 0, 1, T);
+
     // damp patches
     for (let i = 0; i < 6; i++) {
       const x = r() * T, y = r() * T, rad = 6 + r() * 16;
       const gg = g.createRadialGradient(x, y, 0, x, y, rad);
-      gg.addColorStop(0, 'rgba(34,28,14,0.26)');
-      gg.addColorStop(1, 'rgba(34,28,14,0)');
+      gg.addColorStop(0, 'rgba(30,24,10,0.30)');
+      gg.addColorStop(1, 'rgba(30,24,10,0)');
       g.fillStyle = gg;
       g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill();
     }
-    grain(g, T, T, 22, r);
+    grain(g, T * TS, T * TS, 13, r);
     return toTexture(c);
   }
 
   /* ---------- ceiling ---------- */
 
   function makeCeiling(seed, light) {
-    const c = canvas(T, T);
+    const c = canvas(T * TS, T * TS);
     const g = c.getContext('2d');
+    g.scale(TS, TS);
     const r = rng(seed);
 
-    if (light) {
-      // ordinary tile with one inset fluorescent panel
-      const bg = g.createLinearGradient(0, 0, 0, T);
-      bg.addColorStop(0, '#cec29a');
-      bg.addColorStop(1, '#b9ad85');
-      g.fillStyle = bg;
-      g.fillRect(0, 0, T, T);
-      g.fillStyle = 'rgba(78,74,58,0.45)';
-      g.fillRect(0, 0, T, 1);
-      g.fillRect(0, 32, T, 1);
-      g.fillRect(0, 0, 1, T);
-      g.fillRect(32, 0, 1, T);
-
-      // metal frame
-      g.fillStyle = '#8b8770';
-      g.fillRect(14, 14, 36, 36);
-      g.fillStyle = 'rgba(255,252,230,0.3)';
-      g.fillRect(14, 14, 36, 2);
-
-      // diffuser
-      const gg = g.createLinearGradient(17, 17, 17, 47);
-      gg.addColorStop(0, '#fffaea');
-      gg.addColorStop(0.45, '#fdf2cd');
-      gg.addColorStop(1, '#e8d9a8');
-      g.fillStyle = gg;
-      g.fillRect(17, 17, 30, 30);
-      g.fillStyle = 'rgba(178,168,130,0.32)';
-      for (let y = 21; y < 47; y += 7) g.fillRect(17, y, 30, 1);
-
-      grain(g, T, T, 6, r);
-      return toTexture(c);
-    }
-
+    // Both variants share the same 1 m suspended-tile grid, so lit and unlit
+    // cells line up seamlessly.
     const gg = g.createLinearGradient(0, 0, 0, T);
-    gg.addColorStop(0, '#cec49c');
-    gg.addColorStop(1, '#b6ac86');
+    gg.addColorStop(0, '#e6ddb8');
+    gg.addColorStop(1, '#d7cda6');
     g.fillStyle = gg;
     g.fillRect(0, 0, T, T);
 
-    // acoustic tile grid
-    g.fillStyle = 'rgba(78,74,58,0.5)';
-    g.fillRect(0, 0, T, 1);
-    g.fillRect(0, 32, T, 1);
-    g.fillRect(0, 0, 1, T);
-    g.fillRect(32, 0, 1, T);
-    g.fillStyle = 'rgba(255,252,225,0.18)';
-    g.fillRect(1, 1, 31, 1);
-    g.fillRect(33, 1, 31, 1);
+    // acoustic tile grid: a soft recessed groove with a lit lip. Kept low in
+    // contrast — a hard black line aliases badly at grazing angles on a floor
+    // projected ceiling.
+    g.fillStyle = 'rgba(96,90,68,0.55)';
+    g.fillRect(0, 0, T, 2);
+    g.fillRect(0, 0, 2, T);
+    g.fillStyle = 'rgba(255,252,225,0.26)';
+    g.fillRect(2, 2, T - 2, 1);
+    g.fillRect(2, 2, 1, T - 2);
 
-    for (let i = 0; i < 400; i++) {
+    // speckled mineral fibre, the classic acoustic-tile look
+    for (let i = 0; i < 520; i++) {
       const x = r() * T, y = r() * T;
-      g.fillStyle = r() > 0.5 ? 'rgba(64,60,44,0.12)' : 'rgba(246,240,210,0.1)';
+      g.fillStyle = r() > 0.45 ? 'rgba(70,66,50,0.13)' : 'rgba(250,245,216,0.14)';
       g.fillRect(x | 0, y | 0, 1, 1);
     }
-    // water damage
-    for (let i = 0; i < 3; i++) {
-      const x = r() * T, y = r() * T, rad = 5 + r() * 11;
-      const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-      gr.addColorStop(0, 'rgba(112,92,48,0.18)');
-      gr.addColorStop(1, 'rgba(112,92,48,0)');
-      g.fillStyle = gr;
-      g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill();
-    }
-    // fuzzy console vignette
-    for (let i = 0; i < 32; i++) {
-      const x = r() * T, y = r() * T, rad = 6 + r() * 16;
-      const gg = g.createRadialGradient(x, y, 0, x, y, rad);
-      gg.addColorStop(0, 'rgba(58,48,26,' + (0.03 + r() * 0.05).toFixed(3) + ')');
-      gg.addColorStop(1, 'rgba(58,48,26,0)');
-      g.fillStyle = gg;
-      g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill();
+
+    if (light) {
+      // the fixture occupies its whole tile, the way a 600 mm panel sits in a
+      // 600 mm grid: a slim housing, then the diffuser filling the rest
+      g.fillStyle = '#5f5b4a';
+      g.fillRect(3, 3, T - 6, T - 6);
+      g.fillStyle = 'rgba(20,18,12,0.6)';
+      g.fillRect(3, 3, T - 6, 1);
+      g.fillRect(3, 3, 1, T - 6);
+
+      // flat diffuser: any gradient here turns into an oval once the renderer
+      // clips everything above the burn threshold to white
+      g.fillStyle = '#fbf6e2';
+      g.fillRect(5, 5, T - 10, T - 10);
+      g.fillStyle = 'rgba(255,255,255,0.55)';
+      g.fillRect(8, 8, T - 16, T - 16);
+
+      // a whisper of louvre shading; nearest-neighbour sampling at grazing
+      // angles turns anything stronger into black bars across the panel
+      g.fillStyle = 'rgba(198,188,152,0.05)';
+      for (let y = 10; y < T - 8; y += 5) g.fillRect(5, y, T - 10, 1);
+    } else {
+      // the occasional water stain — rare enough not to read as a pattern
+      for (let i = 0; i < 2; i++) {
+        const x = 8 + r() * 48, y = 8 + r() * 48, rad = 4 + r() * 8;
+        const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+        gr.addColorStop(0, 'rgba(120,100,54,0.10)');
+        gr.addColorStop(1, 'rgba(120,100,54,0)');
+        g.fillStyle = gr;
+        g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill();
+      }
     }
 
-    // ceiling junction box
-    g.fillStyle = '#8e8a78';
-    g.fillRect(24, 24, 16, 10);
-    g.fillStyle = 'rgba(30,28,22,0.6)';
-    g.fillRect(24, 33, 16, 1);
-    g.fillStyle = '#6f6b5c';
-    g.fillRect(22, 22, 20, 2);
-
-    grain(g, T, T, 10, r);
+    grain(g, T * TS, T * TS, light ? 4 : 9, r);
     return toTexture(c);
   }
 
@@ -497,44 +520,67 @@ window.Tex = (function () {
   /* ---------- fuse pickup ---------- */
 
   function makeFuse() {
-    const W = 36, H = 52;
+    const W = 48, H = 64;
     const c = canvas(W, H);
     const g = c.getContext('2d');
 
-    const glow = g.createRadialGradient(18, 26, 1, 18, 26, 17);
-    glow.addColorStop(0, 'rgba(255,190,80,0.30)');
-    glow.addColorStop(0.45, 'rgba(255,160,40,0.10)');
+    // amber bloom around the box, so it is spottable down a dark corridor
+    const glow = g.createRadialGradient(24, 30, 2, 24, 30, 22);
+    glow.addColorStop(0, 'rgba(255,196,96,0.34)');
+    glow.addColorStop(0.45, 'rgba(255,158,40,0.12)');
     glow.addColorStop(1, 'rgba(255,150,30,0)');
     g.fillStyle = glow;
     g.fillRect(0, 0, W, H);
 
-    // dark bronze housing
-    const bg = g.createLinearGradient(9, 0, 27, 0);
-    bg.addColorStop(0, '#3d2a0c');
-    bg.addColorStop(0.22, '#c9a24a');
-    bg.addColorStop(0.5, '#f0cd73');
-    bg.addColorStop(0.8, '#8a6420');
-    bg.addColorStop(1, '#2e2008');
-    g.fillStyle = bg;
-    g.fillRect(10, 12, 16, 28);
+    // a squat wall-mounted service box sitting on the floor: dark olive steel
+    const body = g.createLinearGradient(11, 0, 37, 0);
+    body.addColorStop(0, '#2a281c');
+    body.addColorStop(0.30, '#57523a');
+    body.addColorStop(0.62, '#6b6547');
+    body.addColorStop(1, '#2d2a1d');
+    g.fillStyle = body;
+    g.fillRect(11, 20, 26, 38);
 
-    // metal caps
-    g.fillStyle = '#b9b6aa';
-    g.fillRect(9, 6, 18, 7);
-    g.fillRect(9, 39, 18, 7);
-    g.fillStyle = 'rgba(255,255,255,0.5)';
-    g.fillRect(9, 6, 18, 2);
-    g.fillRect(9, 39, 18, 2);
-    g.fillStyle = 'rgba(0,0,0,0.45)';
-    g.fillRect(9, 12, 18, 1);
-    g.fillRect(9, 45, 18, 1);
+    // lid rim and hinge line
+    g.fillStyle = 'rgba(214,206,170,0.42)';
+    g.fillRect(11, 20, 26, 2);
+    g.fillStyle = 'rgba(10,9,5,0.7)';
+    g.fillRect(11, 24, 26, 1);
+    g.fillRect(11, 57, 26, 1);
 
-    // dark bands
-    g.fillStyle = 'rgba(30,18,2,0.85)';
-    g.fillRect(10, 21, 16, 3);
-    g.fillRect(10, 30, 16, 2);
-    g.fillStyle = 'rgba(255,248,214,0.55)';
-    g.fillRect(13, 26, 10, 1.5);
+    // louvred vents
+    g.fillStyle = 'rgba(10,9,5,0.35)';
+    for (let y = 44; y < 56; y += 4) g.fillRect(15, y, 18, 1);
+
+    // lit inspection window with the fuse behind it
+    g.fillStyle = '#191710';
+    g.fillRect(16, 28, 16, 14);
+    g.fillStyle = '#ffd98a';
+    g.fillRect(17, 29, 14, 12);
+    g.fillStyle = 'rgba(255,255,240,0.6)';
+    g.fillRect(17, 29, 14, 3);
+
+    // the fuse itself: ceramic body, metal caps
+    g.fillStyle = '#fff6da';
+    g.fillRect(21, 31, 6, 8);
+    g.fillStyle = '#c9c6b8';
+    g.fillRect(21, 30, 6, 2);
+    g.fillRect(21, 38, 6, 2);
+    g.fillStyle = 'rgba(60,48,20,0.5)';
+    g.fillRect(21, 34, 6, 1);
+
+    // glass reflection across the window
+    g.fillStyle = 'rgba(255,255,255,0.20)';
+    g.beginPath();
+    g.moveTo(17, 40); g.lineTo(24, 29); g.lineTo(28, 29); g.lineTo(19, 41);
+    g.closePath(); g.fill();
+
+    // contact shadow so the box sits on the carpet instead of floating
+    const sh = g.createRadialGradient(24, 58, 1, 24, 58, 16);
+    sh.addColorStop(0, 'rgba(8,6,2,0.45)');
+    sh.addColorStop(1, 'rgba(8,6,2,0)');
+    g.fillStyle = sh;
+    g.beginPath(); g.ellipse(24, 58, 16, 5, 0, 0, 7); g.fill();
 
     return toTexture(c);
   }

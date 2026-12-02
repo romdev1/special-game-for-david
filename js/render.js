@@ -37,13 +37,14 @@ window.Renderer = (function () {
     this.canvas.width = Math.round(cssW * dpr);
     this.canvas.height = Math.round(cssH * dpr);
 
-    let bw = Math.round(cssW * 0.62 * this.quality);
-    bw = Math.max(280, Math.min(1280, bw));
+    let bw = Math.round(cssW * 0.72 * this.quality);
+    bw = Math.max(320, Math.min(1600, bw));
     let bh = Math.round(bw * cssH / cssW);
-    bh = Math.max(160, bh);
+    bh = Math.max(180, bh);
 
-    // cap the workload so low-end machines still get 60 fps
-    const maxPixels = 460000;
+    // cap the workload so low-end machines still get 60 fps; the adaptive
+    // quality in the main loop pulls this down further if frames get slow
+    const maxPixels = 620000;
     if (bw * bh > maxPixels) {
       const k = Math.sqrt(maxPixels / (bw * bh));
       bw = Math.round(bw * k);
@@ -99,9 +100,20 @@ window.Renderer = (function () {
     const fdata = Tex.floor.data;
     const cdata = Tex.ceil.data;
     const ldata = Tex.ceilLight.data;
+    // world textures are square and power-of-two; derive the mask/shift once
+    const TW = Tex.floor.w;
+    const TMASK = TW - 1;
+    const TSHIFT = Math.log2(TW) | 0;
+    // repeats per world metre. Carpet tiles are 50 cm, acoustic panels 1 m —
+    // at one repeat per metre each texel covers 8 mm and the floor goes blocky
+    const FSCALE = 2, CSCALE = 1;
     const leftRayX = dirX - planeX, leftRayY = dirY - planeY;
     const rightRayX = dirX + planeX, rightRayY = dirY + planeY;
     const fogR = FOG_R * flicker, fogG = FOG_G * flicker, fogB = FOG_B * flicker;
+
+    // soft pools of light under the fluorescent panels
+    const lf = level.lightField, lfW = level.lfW | 0, lfH = level.lfH | 0, lfS = level.lfS || 4;
+    const hasLF = !!lf && lfW > 0 && lfH > 0;
 
     for (let y = 0; y < H; y++) {
       const isFloor = y > horizon;
@@ -133,22 +145,39 @@ window.Renderer = (function () {
       let fx = px + rowDist * leftRayX;
       let fy = py + rowDist * leftRayY;
 
+      // Texture coordinates run in texel space, one texture per repeat. Keeping
+      // a separate accumulator avoids a multiply per pixel.
+      const tStepX = stepX * TW * (isFloor ? FSCALE : CSCALE);
+      const tStepY = stepY * TW * (isFloor ? FSCALE : CSCALE);
+      let tx = fx * TW * (isFloor ? FSCALE : CSCALE);
+      let ty = fy * TW * (isFloor ? FSCALE : CSCALE);
+
+      // The vertical falloff belongs to the floor: it darkens the carpet right
+      // at your feet. Applying it to the ceiling too would darken the panel
+      // directly overhead, which is the one thing that must stay bright.
       const vert = 1 - 0.42 * Math.pow(Math.min(1, dy / (H * 0.62)), 1.4);
-      const baseB = Math.min(1.12, (1.25 / (1 + rowDist * 0.30)) * vert * flicker);
+      const distFall = 1.25 / (1 + rowDist * 0.30);
+      const baseB = Math.min(1.12, distFall * vert * flicker);
+      const ceilB = Math.min(0.98, distFall * 0.92);
       const addR = fogR * fogMul, addG = fogG * fogMul, addB = fogB * fogMul;
 
       if (isFloor) {
         let idx = rowIdx;
         for (let x = 0; x < W; x++) {
-          const texel = fdata[(((fy | 0) & 63) << 6) + ((fx | 0) & 63)];
-          const b = baseB * spot[x];
+          const texel = fdata[(((ty | 0) & TMASK) << TSHIFT) + ((tx | 0) & TMASK)];
+          let li = 0;
+          if (hasLF) {
+            const lx = (fx * lfS) | 0, ly = (fy * lfS) | 0;
+            if (lx >= 0 && ly >= 0 && lx < lfW && ly < lfH) li = lf[ly * lfW + lx];
+          }
+          const b = baseB * spot[x] * (0.80 + 0.46 * li);
           let r = ((texel & 255) * b) | 0;
           let g = (((texel >>> 8) & 255) * b) | 0;
           let bl = (((texel >>> 16) & 255) * b) | 0;
           r += addR; g += addG; bl += addB;
           if (r > 255) r = 255; if (g > 255) g = 255; if (bl > 255) bl = 255;
           buf[idx++] = 0xff000000 | (bl << 16) | (g << 8) | r;
-          fx += stepX; fy += stepY;
+          fx += stepX; fy += stepY; tx += tStepX; ty += tStepY;
         }
       } else {
         let idx = rowIdx;
@@ -156,11 +185,19 @@ window.Renderer = (function () {
           const cx = fx | 0, cy = fy | 0;
           const lit = cx >= 0 && cy >= 0 && cx < mw && cy < mh && lights[cy * mw + cx] === 1;
           const src = lit ? ldata : cdata;
-          const texel = src[(((fy | 0) & 63) << 6) + ((fx | 0) & 63)];
-          let b = baseB * spot[x] * 0.78;
+          const texel = src[(((ty | 0) & TMASK) << TSHIFT) + ((tx | 0) & TMASK)];
+          let li = 0;
+          if (hasLF) {
+            const lx = (fx * lfS) | 0, ly = (fy * lfS) | 0;
+            if (lx >= 0 && ly >= 0 && lx < lfW && ly < lfH) li = lf[ly * lfW + lx];
+          }
+          // subtle pooling between panels; the panels themselves carry the light
+          let b = ceilB * spot[x] * (0.80 + 0.28 * li);
           if (lit) {
-            const glow = 0.78 + 0.26 * Math.max(0, 1 - rowDist / 14);
-            b = Math.max(b, glow);
+            // Only the diffuser is a light source. Its luminance (~765) is well
+            // above the tile background (~620), so one threshold separates them.
+            const lum = (texel & 255) + ((texel >>> 8) & 255) + ((texel >>> 16) & 255);
+            if (lum > 700) b = 1.30;
           }
           let r = ((texel & 255) * b) | 0;
           let g = (((texel >>> 8) & 255) * b) | 0;
@@ -168,7 +205,7 @@ window.Renderer = (function () {
           r += addR; g += addG; bl += addB;
           if (r > 255) r = 255; if (g > 255) g = 255; if (bl > 255) bl = 255;
           buf[idx++] = 0xff000000 | (bl << 16) | (g << 8) | r;
-          fx += stepX; fy += stepY;
+          fx += stepX; fy += stepY; tx += tStepX; ty += tStepY;
         }
       }
     }
@@ -222,21 +259,41 @@ window.Renderer = (function () {
       let texXf = wallX - Math.floor(wallX);
       if (side === 0 && rayDirX > 0) texXf = 1 - texXf;
       if (side === 1 && rayDirY < 0) texXf = 1 - texXf;
-      let texX = (texXf * 64) | 0;
-      if (texX < 0) texX = 0; else if (texX > 63) texX = 63;
-
       const tex = tile === 2 ? Tex.wallB : Tex.wallA;
       const texData = tex.data;
+      const WTW = tex.w, WTM = WTW - 1, WTS = Math.log2(WTW) | 0;
+      let texX = (texXf * WTW) | 0;
+      if (texX < 0) texX = 0; else if (texX > WTM) texX = WTM;
 
       const fogK = Math.min(1, perp / 12);
       const addR = fogR * fogK * fogK * 0.8;
       const addG = fogG * fogK * fogK * 0.8;
       const addB = fogB * fogK * fogK * 0.8;
 
-      const shade = Math.min(1.2, (1.5 / (1 + perp * 0.34)) * (side === 1 ? 0.82 : 1) * flicker) *
-        (0.55 + 0.45 * spot[x]);
+      // how much lamp light reaches this piece of wall: sample the field just
+      // in front of the hit face, so a wall under a panel lights up and one in
+      // a dark stretch stays murky
+      let wli = 0;
+      if (hasLF) {
+        const hx = px + rayDirX * (perp - 0.05);
+        const hy = py + rayDirY * (perp - 0.05);
+        const lx = (hx * lfS) | 0, ly = (hy * lfS) | 0;
+        if (lx >= 0 && ly >= 0 && lx < lfW && ly < lfH) wli = lf[ly * lfW + lx];
+      }
 
-      const texStep = 64 / lineH;
+      // distant walls must not collapse into black slabs, but near walls must
+      // not all clamp to one shade either — that is what makes a corridor look
+      // like a flat printed backdrop
+      let shade = Math.min(1.0, (1.15 / (1 + perp * 0.30)) * (side === 1 ? 0.86 : 1) * flicker) *
+        (0.55 + 0.45 * spot[x]) * (0.74 + 0.30 * wli);
+
+      // Every wall segment repeats the same texture, which reads as one long
+      // printed roll. A cheap hash of the segment gives each panel its own
+      // tone — the same wall painted at different times.
+      const seg = (mapX * 73856093) ^ (mapY * 19349663) ^ (side * 83492791);
+      shade *= 0.93 + ((seg >>> 8) & 63) * 0.0022;
+
+      const texStep = WTW / lineH;
 
       const y0 = drawStart > 0 ? drawStart : 0;
       const y1 = drawEnd < H - 1 ? drawEnd : H - 1;
@@ -250,11 +307,13 @@ window.Renderer = (function () {
       for (let y = y0; y <= y1; y++) {
         let ty = texPos | 0;
         texPos += texStep;
-        ty &= 63;
-        const texel = texData[(ty << 6) + texX];
-        // ceiling lights wash the upper part of the wall
-        const topLight = 1 + 0.30 * Math.max(0, 0.30 - ty / 64);
-        let b = shade * topLight;
+        ty &= WTM;
+        const texel = texData[(ty << WTS) + texX];
+        // ceiling lights wash the upper part of the wall; the floor end sits in
+        // its own shadow, which gives the panel some form
+        const vgrad = 1 + 0.34 * Math.max(0, 0.30 - ty / WTW) -
+          0.24 * Math.max(0, (ty - WTW * 0.62) / (WTW * 0.38));
+        let b = shade * vgrad;
         let r = ((texel & 255) * b) | 0;
         let g = (((texel >>> 8) & 255) * b) | 0;
         let bl = (((texel >>> 16) & 255) * b) | 0;

@@ -96,18 +96,94 @@ window.Maze = (function () {
     for (let i = 0; i < map.length; i++) {
       if (map[i] === 1) {
         map[i] = rnd() < 0.5 ? 1 : 2;
-      } else if (map[i] === 0) {
-        const x = i % w, y = (i / w) | 0;
-        // isolated fluorescent panels, never two side by side
-        if ((x % 3 !== 0 || y % 3 !== 0) && rnd() < 0.22) {
-          const leftLit = x > 0 && lights[i - 1] === 1;
-          const upLit = y > 0 && lights[i - w] === 1;
-          if (!leftLit && !upLit) lights[i] = 1;
+      }
+    }
+    // Fluorescent panels on a dropped-ceiling grid: one fixture per 2x2 block,
+    // placed in the open cell nearest the block centre. Dense enough that every
+    // corridor has visible panels, never two adjacent.
+    for (let by = 0; by < h; by += 2) {
+      for (let bx = 0; bx < w; bx += 2) {
+        const ccx = bx + 0.5, ccy = by + 0.5;
+        let bestI = -1, bestD = 1e9;
+        for (let y = by; y < Math.min(by + 2, h); y++) {
+          for (let x = bx; x < Math.min(bx + 2, w); x++) {
+            const i = y * w + x;
+            if (map[i] !== 0) continue;
+            const d = (x - ccx) * (x - ccx) + (y - ccy) * (y - ccy);
+            if (d < bestD) { bestD = d; bestI = i; }
+          }
         }
+        if (bestI >= 0) lights[bestI] = 1;
       }
     }
 
-    return { w: w, h: h, map: map, lights: lights, seed: seed };
+    const lf = buildLightField(w, h, lights, 4);
+    return {
+      w: w, h: h, map: map, lights: lights, seed: seed,
+      lightField: lf.field, lfW: lf.w, lfH: lf.h, lfS: 4
+    };
+  }
+
+  /* ---------- light field ----------
+     A soft pool of light under every fluorescent panel, sampled by the
+     renderer to brighten the floor and walls near a lamp. Built by splatting
+     each lamp into a 4x-per-cell grid and blurring it, so the falloff is
+     smooth and costs the renderer a single lookup. */
+
+  function boxBlur(src, w, h, radius, horizontal) {
+    const out = new Float32Array(src.length);
+    const span = radius * 2 + 1;
+    if (horizontal) {
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        let sum = 0;
+        for (let i = -radius; i <= radius; i++) {
+          sum += src[row + Math.min(w - 1, Math.max(0, i))];
+        }
+        for (let x = 0; x < w; x++) {
+          out[row + x] = sum / span;
+          sum -= src[row + Math.min(w - 1, Math.max(0, x - radius))];
+          sum += src[row + Math.min(w - 1, Math.max(0, x + radius + 1))];
+        }
+      }
+    } else {
+      for (let x = 0; x < w; x++) {
+        let sum = 0;
+        for (let i = -radius; i <= radius; i++) {
+          sum += src[Math.min(h - 1, Math.max(0, i)) * w + x];
+        }
+        for (let y = 0; y < h; y++) {
+          out[y * w + x] = sum / span;
+          sum -= src[Math.min(h - 1, Math.max(0, y - radius)) * w + x];
+          sum += src[Math.min(h - 1, Math.max(0, y + radius + 1)) * w + x];
+        }
+      }
+    }
+    return out;
+  }
+
+  function buildLightField(w, h, lights, S) {
+    const fw = w * S, fh = h * S;
+    let a = new Float32Array(fw * fh);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (lights[y * w + x] !== 1) continue;
+        const cx = x * S + (S >> 1), cy = y * S + (S >> 1);
+        a[cy * fw + cx] = 1;
+        a[cy * fw + cx - 1] = 1;
+        a[(cy - 1) * fw + cx] = 1;
+        a[(cy - 1) * fw + cx - 1] = 1;
+      }
+    }
+    a = boxBlur(a, fw, fh, 3, true);
+    a = boxBlur(a, fw, fh, 3, false);
+    a = boxBlur(a, fw, fh, 3, true);
+    a = boxBlur(a, fw, fh, 3, false);
+
+    let mx = 0;
+    for (let i = 0; i < a.length; i++) if (a[i] > mx) mx = a[i];
+    if (mx > 0) for (let i = 0; i < a.length; i++) a[i] /= mx;
+    return { field: a, w: fw, h: fh };
   }
 
   /* ---------- BFS distance field ---------- */

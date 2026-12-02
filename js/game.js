@@ -1094,16 +1094,16 @@
     if (!p) return;
 
     const ch = chaserSet();
-    const bob = Math.sin(game.time * 2.4) * 0.02;
 
     for (let i = 0; i < game.fuses.length; i++) {
       const f = game.fuses[i];
       if (f.taken) continue;
+      // a floor-standing service box: sits on the carpet, no float
       sprites.push({
         x: f.x, y: f.y,
         tex: Tex.fuse,
-        w: 0.20, h: 0.30,
-        base: 0.34 + bob
+        w: 0.26, h: 0.36,
+        base: 0
       });
     }
 
@@ -1226,7 +1226,7 @@
     qualityCheckT += dt;
     if (qualityCheckT > 3 && qualityFrames > 30 && !document.hidden) {
       const avg = qualityTime / qualityFrames;
-      if (avg > 0.030 && renderer.quality > 0.62) {
+      if (avg > 0.021 && renderer.quality > 0.62) {
         renderer.quality = Math.max(0.62, renderer.quality - 0.12);
         renderer.resize();
       } else if (avg < 0.013 && renderer.quality < 1) {
